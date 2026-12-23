@@ -1,0 +1,6 @@
+{
+  "name": "@twiggy/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reserved for Phase 3: Remote MCP Server (Streamable HTTP)"
+}

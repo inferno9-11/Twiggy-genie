@@ -1,0 +1,29 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Twiggy Genie — AI-powered food discovery and ordering platform with MCP integration",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "dataset:validate": "tsx data/scripts/validate-dataset.ts",
+    "db:generate": "pnpm --filter @twiggy/database db:generate",
+    "db:migrate": "pnpm --filter @twiggy/database db:migrate",
+    "db:seed": "pnpm --filter @twiggy/database db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.19.0",
+    "eslint": "^9.19.0",
+    "globals": "^15.15.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.0",
+    "vitest": "^3.0.5"
+  }
+}
