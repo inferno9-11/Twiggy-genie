@@ -46,3 +46,18 @@ export function createAuthMiddleware(prisma: PrismaClient, jwtSecret: string) {
     }
   };
 }
+
+export function createOptionalAuthMiddleware(prisma: PrismaClient, jwtSecret: string) {
+  const requireAuth = createAuthMiddleware(prisma, jwtSecret);
+  return async function optionalAuth(
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    if (!req.headers.authorization) {
+      next();
+      return;
+    }
+    await requireAuth(req, res, next);
+  };
+}

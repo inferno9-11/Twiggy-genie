@@ -2,9 +2,11 @@ import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { PrismaClient } from "@twiggy/database";
 import { HttpError } from "./lib/errors.js";
-import { createAuthMiddleware } from "./middleware/auth.js";
+import { createAuthMiddleware, createOptionalAuthMiddleware } from "./middleware/auth.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createDishesRouter } from "./routes/dishes.js";
 import { createEvalRouter } from "./routes/eval.js";
+import { createRestaurantsRouter } from "./routes/restaurants.js";
 import { createUsersRouter } from "./routes/users.js";
 
 export interface AppDependencies {
@@ -18,6 +20,7 @@ export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
   app.use(express.json());
 
   const requireAuth = createAuthMiddleware(prisma, jwtSecret);
+  const optionalAuth = createOptionalAuthMiddleware(prisma, jwtSecret);
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", service: "twiggy-api" });
@@ -26,6 +29,8 @@ export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
   app.use("/api/auth", createAuthRouter(prisma, jwtSecret));
   app.use("/api/users", createUsersRouter(prisma, requireAuth));
   app.use("/api/eval", createEvalRouter(prisma, jwtSecret));
+  app.use("/api/restaurants", createRestaurantsRouter(prisma, optionalAuth));
+  app.use("/api/dishes", createDishesRouter(prisma, optionalAuth));
 
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
