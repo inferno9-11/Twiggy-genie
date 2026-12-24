@@ -4,6 +4,7 @@ import type { PrismaClient } from "@twiggy/database";
 import { HttpError } from "./lib/errors.js";
 import { createAuthMiddleware, createOptionalAuthMiddleware } from "./middleware/auth.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createCartRouter } from "./routes/cart.js";
 import { createDishesRouter } from "./routes/dishes.js";
 import { createEvalRouter } from "./routes/eval.js";
 import { createRestaurantsRouter } from "./routes/restaurants.js";
@@ -31,6 +32,7 @@ export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
   app.use("/api/eval", createEvalRouter(prisma, jwtSecret));
   app.use("/api/restaurants", createRestaurantsRouter(prisma, optionalAuth));
   app.use("/api/dishes", createDishesRouter(prisma, optionalAuth));
+  app.use("/api/cart", createCartRouter(prisma, requireAuth));
 
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
