@@ -117,22 +117,33 @@ pnpm dataset:validate
 
 ## Current Implementation Status
 
-- **Implemented (Phase 1)**:
+- **Implemented (Phase 1 & Phase 2)**:
   - `pnpm` workspace monorepo structure and TypeScript/ESLint/Vitest configuration
-  - Environment validation helper (`apps/api/src/env.ts`)
-  - Official dataset integration and automated validation (`pnpm dataset:validate`)
-  - Full Prisma PostgreSQL schema (`User`, `Restaurant`, `Dish`, `Cart`, `CartItem`, `Order`, `OrderItem`, `OrderConfirmation`)
-  - Idempotent Prisma seeding script (`packages/database/prisma/seed.ts`)
-  - Architecture and dataset documentation (`docs/ARCHITECTURE.md`, `docs/DATASET.md`)
+  - Neon PostgreSQL setup (`DATABASE_URL` + `DATABASE_URL_UNPOOLED`), initial Prisma migration, and idempotent seeding of all 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`)
+  - **Twiggy Commerce API (`apps/api`)**:
+    - `GET /health`
+    - Auth & Profile: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/users/me`, `PATCH /api/users/me`
+    - Evaluator Token: `POST /api/eval/token` (creates a fresh isolated user per request and returns `{ token }`)
+    - Discovery & Menu: `GET /api/restaurants`, `GET /api/restaurants/:id`, `GET /api/restaurants/:id/menu`, `GET /api/dishes` (with Haversine ETA calculation)
+    - Cart: `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:itemId`, `DELETE /api/cart/items/:itemId`, `DELETE /api/cart`
+    - Orders & Lifecycle: `POST /api/orders/preview`, `POST /api/orders` (alias `/api/orders/place`), `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/:id/track`, `POST /api/orders/:id/advance` (alias `/simulate`), `POST /api/orders/:id/cancel`
+  - **Guardrails (`packages/guardrails`)**: Deterministic backend enforcement for `veg`, `jain`, `eggetarian`, `nonveg`, fail-safe allergen blocking, budget limits, `> ₹2,000` high-value confirmation, and closed restaurant rejection
 - **Not Yet Implemented (Planned)**:
-  - Express commerce REST API routes and auth middleware (Phase 2)
   - Remote MCP server over Streamable HTTP (Phase 3) — **not operational yet**
   - Genie AI web application and conversational agent (Phase 4) — **not operational yet**
   - End-to-end intent evaluation suite (`evals/`)
 
+## Running the Commerce API Locally
+
+```bash
+pnpm --filter @twiggy/api dev
+```
+
+Default port: `4000` (configured via `PORT` in `.env`).
+
 ## Phase Roadmap
 
-1. **Phase 1 (Current)**: Foundation, GitHub setup, dataset validation, Prisma schema & seeding.
-2. **Phase 2**: Twiggy Commerce API (auth, discovery, dietary/allergen filtering, cart, order confirmation).
+1. **Phase 1 (Done)**: Foundation, GitHub setup, dataset validation, Prisma schema & seeding.
+2. **Phase 2 (Done)**: Neon PostgreSQL setup & Twiggy Commerce API (auth, eval token, discovery, guardrails, cart, preview/place confirmation, order lifecycle).
 3. **Phase 3**: Remote MCP server (Streamable HTTP) and guardrails integration.
 4. **Phase 4**: Genie AI Next.js web application and end-to-end intent evaluations.

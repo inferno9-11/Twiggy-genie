@@ -227,25 +227,6 @@ export function createOrdersRouter(
           throw new HttpError(400, "CONFIRMATION_EXPIRED", "Order confirmation has expired");
         }
 
-        // Atomic single-use claim to prevent race conditions / duplicate order placement
-        const claimed = await tx.orderConfirmation.updateMany({
-          where: {
-            id: confirmationId,
-            userId: req.userId!,
-            usedAt: null,
-            expiresAt: { gt: new Date() }
-          },
-          data: { usedAt: new Date() }
-        });
-
-        if (claimed.count !== 1) {
-          throw new HttpError(
-            409,
-            "CONFIRMATION_ALREADY_USED",
-            "Order confirmation could not be claimed (already used or expired)"
-          );
-        }
-
         const [user, cart] = await Promise.all([
           tx.user.findUnique({ where: { id: req.userId! } }),
           tx.cart.findUnique({
@@ -304,6 +285,25 @@ export function createOrdersRouter(
           throw new HttpError(400, "ORDER_VALIDATION_FAILED", validation.errors.join("; "), {
             reasons: validation.errors
           });
+        }
+
+        // Atomic single-use claim to prevent race conditions / duplicate order placement
+        const claimed = await tx.orderConfirmation.updateMany({
+          where: {
+            id: confirmationId,
+            userId: req.userId!,
+            usedAt: null,
+            expiresAt: { gt: new Date() }
+          },
+          data: { usedAt: new Date() }
+        });
+
+        if (claimed.count !== 1) {
+          throw new HttpError(
+            409,
+            "CONFIRMATION_ALREADY_USED",
+            "Order confirmation could not be claimed (already used or expired)"
+          );
         }
 
         const order = await tx.order.create({

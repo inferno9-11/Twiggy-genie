@@ -60,12 +60,40 @@ The Prisma schema (`packages/database/prisma/schema.prisma`) models 8 core entit
 
 The `apps/mcp-server` package will expose Streamable HTTP MCP tools that call into the Commerce API / domain services on behalf of an authenticated user, enforcing dietary/allergen guardrails and restaurant `isOpen` checks before mutating carts or creating orders.
 
-## 7. Planned Order Confirmation Mechanism
+## 7. Order Confirmation Mechanism (Implemented in Phase 2)
 
-Before an AI agent or user finalizes an order, the system will generate an `OrderConfirmation` record containing:
-- `cartSnapshot`: Immutable JSON snapshot of items, quantities, and totals at confirmation time.
-- `expiresAt`: Short TTL window to prevent stale confirmations.
-- `usedAt`: Null until consumed; marked atomically when the order is placed to prevent replay/double-ordering.
+Before an AI agent or user finalizes an order, `POST /api/orders/preview` generates an `OrderConfirmation` record containing:
+- `id`: Cryptographically random `conf_<40-hex>` token.
+- `cartSnapshot`: Immutable JSON snapshot of `restaurantId`, sorted items (`dishId`, `quantity`, `unitPrice`), `subtotal`, `deliveryFee`, and `total`.
+- `expiresAt`: 10-minute TTL window to prevent stale confirmations.
+- `usedAt`: Null until consumed; claimed atomically via `updateMany` inside a database transaction when `POST /api/orders` runs, preventing replay/race conditions. Any cart modification after preview invalidates the snapshot (`409 CART_MODIFIED`). Orders exceeding ₹2,000 additionally require `highValueConfirmed: true`.
+
+## 9. Commerce API Endpoints (Phase 2)
+
+| Method | Path | Auth | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Public | Service health check |
+| `POST` | `/api/auth/signup` | Public | Register user (`bcrypt` hash + JWT) |
+| `POST` | `/api/auth/login` | Public | Authenticate user and return JWT |
+| `POST` | `/api/eval/token` | Public | Create fresh eval user (`diet`, `allergens`, `city`, `budget`) and return `{ token }` |
+| `GET` | `/api/users/me` | Bearer | Get authenticated user profile |
+| `PATCH` | `/api/users/me` | Bearer | Update authenticated user profile |
+| `GET` | `/api/restaurants` | Optional | Search/filter restaurants with Haversine ETA |
+| `GET` | `/api/restaurants/:id` | Optional | Restaurant details and ETA |
+| `GET` | `/api/restaurants/:id/menu` | Optional | Restaurant menu with diet/allergen safety flags |
+| `GET` | `/api/dishes` | Optional | Search dishes across restaurants |
+| `GET` | `/api/cart` | Bearer | View user-scoped cart and backend totals |
+| `POST` | `/api/cart/items` | Bearer | Add dish (validates `isOpen`, diet, allergens, budget, single-restaurant) |
+| `PATCH` | `/api/cart/items/:itemId` | Bearer | Update cart item quantity |
+| `DELETE` | `/api/cart/items/:itemId` | Bearer | Remove cart item |
+| `DELETE` | `/api/cart` | Bearer | Clear cart |
+| `POST` | `/api/orders/preview` | Bearer | Create short-lived single-use `confirmationId` |
+| `POST` | `/api/orders` | Bearer | Place order using `confirmationId` inside DB transaction |
+| `GET` | `/api/orders` | Bearer | List user orders |
+| `GET` | `/api/orders/:id` | Bearer | Get order details (owner-only) |
+| `GET` | `/api/orders/:id/track` | Bearer | Order status timeline (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
+| `POST` | `/api/orders/:id/advance` | Bearer | Advance order to next valid status |
+| `POST` | `/api/orders/:id/cancel` | Bearer | Cancel order (permitted only in `PLACED` or `ACCEPTED`) |
 
 ## 8. Security Considerations
 
