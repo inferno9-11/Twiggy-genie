@@ -25,3 +25,4 @@ coverage/
 
 # Prisma generated files (if emitted locally)
 packages/database/src/generated/
+.neon

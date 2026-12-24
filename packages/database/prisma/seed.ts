@@ -63,76 +63,44 @@ async function main(): Promise<void> {
 
   console.log(`Seeding ${restaurants.length} restaurants and ${dishes.length} dishes...`);
 
-  await prisma.$transaction(
-    async (tx) => {
-      for (const r of restaurants) {
-        await tx.restaurant.upsert({
-          where: { id: r.id },
-          update: {
-            name: r.name,
-            city: r.city,
-            cuisine: r.cuisine,
-            description: r.description,
-            latitude: r.lat,
-            longitude: r.lng,
-            rating: r.rating,
-            openHours: r.open_hours,
-            isOpen: r.is_open,
-            priceBand: r.price_band
-          },
-          create: {
-            id: r.id,
-            name: r.name,
-            city: r.city,
-            cuisine: r.cuisine,
-            description: r.description,
-            latitude: r.lat,
-            longitude: r.lng,
-            rating: r.rating,
-            openHours: r.open_hours,
-            isOpen: r.is_open,
-            priceBand: r.price_band
-          }
-        });
-      }
+  await prisma.$transaction(async (tx) => {
+    await tx.restaurant.createMany({
+      data: restaurants.map((r) => ({
+        id: r.id,
+        name: r.name,
+        city: r.city,
+        cuisine: r.cuisine,
+        description: r.description,
+        latitude: r.lat,
+        longitude: r.lng,
+        rating: r.rating,
+        openHours: r.open_hours,
+        isOpen: r.is_open,
+        priceBand: r.price_band
+      })),
+      skipDuplicates: true
+    });
 
-      const BATCH_SIZE = 100;
-      for (let i = 0; i < dishes.length; i += BATCH_SIZE) {
-        const batch = dishes.slice(i, i + BATCH_SIZE);
-        await Promise.all(
-          batch.map((d) =>
-            tx.dish.upsert({
-              where: { id: d.id },
-              update: {
-                restaurantId: d.restaurant_id,
-                name: d.name,
-                vegType: toVegType(d.veg_type),
-                jainFriendly: d.jain_friendly,
-                spiceLevel: d.spice_level,
-                allergens: d.allergens,
-                price: new Prisma.Decimal(d.price.toFixed(2)),
-                prepMinutes: d.prep_minutes,
-                rating: d.rating
-              },
-              create: {
-                id: d.id,
-                restaurantId: d.restaurant_id,
-                name: d.name,
-                vegType: toVegType(d.veg_type),
-                jainFriendly: d.jain_friendly,
-                spiceLevel: d.spice_level,
-                allergens: d.allergens,
-                price: new Prisma.Decimal(d.price.toFixed(2)),
-                prepMinutes: d.prep_minutes,
-                rating: d.rating
-              }
-            })
-          )
-        );
-      }
-    },
-    { timeout: 60000 }
-  );
+    const BATCH_SIZE = 500;
+    for (let i = 0; i < dishes.length; i += BATCH_SIZE) {
+      const batch = dishes.slice(i, i + BATCH_SIZE);
+      await tx.dish.createMany({
+        data: batch.map((d) => ({
+          id: d.id,
+          restaurantId: d.restaurant_id,
+          name: d.name,
+          vegType: toVegType(d.veg_type),
+          jainFriendly: d.jain_friendly,
+          spiceLevel: d.spice_level,
+          allergens: d.allergens,
+          price: new Prisma.Decimal(d.price.toFixed(2)),
+          prepMinutes: d.prep_minutes,
+          rating: d.rating
+        })),
+        skipDuplicates: true
+      });
+    }
+  }, { timeout: 30000 });
 
   const [restaurantCount, dishCount] = await Promise.all([
     prisma.restaurant.count(),
