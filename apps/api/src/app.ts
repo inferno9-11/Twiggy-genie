@@ -7,6 +7,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createCartRouter } from "./routes/cart.js";
 import { createDishesRouter } from "./routes/dishes.js";
 import { createEvalRouter } from "./routes/eval.js";
+import { createOrdersRouter } from "./routes/orders.js";
 import { createRestaurantsRouter } from "./routes/restaurants.js";
 import { createUsersRouter } from "./routes/users.js";
 
@@ -33,6 +34,7 @@ export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
   app.use("/api/restaurants", createRestaurantsRouter(prisma, optionalAuth));
   app.use("/api/dishes", createDishesRouter(prisma, optionalAuth));
   app.use("/api/cart", createCartRouter(prisma, requireAuth));
+  app.use("/api/orders", createOrdersRouter(prisma, requireAuth));
 
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
