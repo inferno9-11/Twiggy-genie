@@ -3,7 +3,8 @@ import { Router } from "express";
 import { Prisma, type PrismaClient } from "@twiggy/database";
 import {
   HIGH_VALUE_ORDER_THRESHOLD_INR,
-  ORDER_CONFIRMATION_TTL_MINUTES
+  ORDER_CONFIRMATION_TTL_MINUTES,
+  type OrderStatus
 } from "@twiggy/shared";
 import { z } from "zod";
 import {
@@ -13,6 +14,11 @@ import {
   validateCartSafetyAndBudget
 } from "../lib/cart-service.js";
 import { HttpError } from "../lib/errors.js";
+import {
+  buildOrderTimeline,
+  canCancelOrder,
+  getNextOrderStatus
+} from "../lib/order-lifecycle.js";
 import type { AuthenticatedRequest } from "../middleware/auth.js";
 
 const previewOrderSchema = z.object({
@@ -336,6 +342,172 @@ export function createOrdersRouter(
 
   router.post("/", handlePlaceOrder);
   router.post("/place", handlePlaceOrder);
+
+  router.get("/", async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const orders = await prisma.order.findMany({
+        where: { userId: req.userId! },
+        include: {
+          restaurant: { select: { id: true, name: true, city: true } },
+          items: { include: { dish: { select: { name: true } } } }
+        },
+        orderBy: { createdAt: "desc" }
+      });
+
+      res.json({ orders: orders.map(formatOrder) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:id", async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const order = await prisma.order.findUnique({
+        where: { id: String(req.params.id) },
+        include: {
+          restaurant: { select: { id: true, name: true, city: true } },
+          items: { include: { dish: { select: { name: true } } } }
+        }
+      });
+
+      if (!order) {
+        throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+      if (order.userId !== req.userId!) {
+        throw new HttpError(403, "ORDER_FORBIDDEN", "You do not have access to this order");
+      }
+
+      res.json({ order: formatOrder(order) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:id/track", async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const order = await prisma.order.findUnique({
+        where: { id: String(req.params.id) },
+        include: {
+          restaurant: { select: { id: true, name: true, city: true } }
+        }
+      });
+
+      if (!order) {
+        throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+      if (order.userId !== req.userId!) {
+        throw new HttpError(403, "ORDER_FORBIDDEN", "You do not have access to this order");
+      }
+
+      const timeline = buildOrderTimeline(order.status as OrderStatus);
+      res.json({
+        orderId: order.id,
+        restaurant: order.restaurant,
+        ...timeline,
+        updatedAt: order.updatedAt
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  const handleAdvance = async (
+    req: AuthenticatedRequest,
+    res: import("express").Response,
+    next: import("express").NextFunction
+  ) => {
+    try {
+      const order = await prisma.order.findUnique({
+        where: { id: String(req.params.id) }
+      });
+
+      if (!order) {
+        throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+      if (order.userId !== req.userId!) {
+        throw new HttpError(403, "ORDER_FORBIDDEN", "You do not have access to this order");
+      }
+
+      const nextStatus = getNextOrderStatus(order.status as OrderStatus);
+      if (!nextStatus) {
+        throw new HttpError(
+          409,
+          "INVALID_TRANSITION",
+          `Order in status ${order.status} cannot advance further`
+        );
+      }
+
+      const updated = await prisma.order.update({
+        where: { id: order.id },
+        data: { status: nextStatus },
+        include: {
+          restaurant: { select: { id: true, name: true, city: true } },
+          items: { include: { dish: { select: { name: true } } } }
+        }
+      });
+
+      res.json({
+        order: formatOrder(updated),
+        timeline: buildOrderTimeline(updated.status as OrderStatus)
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  router.post("/:id/advance", handleAdvance);
+  router.post("/:id/simulate", handleAdvance);
+
+  router.post("/:id/cancel", async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const cancelSchema = z.object({
+        reason: z.string().trim().min(1).max(200).optional()
+      });
+      const parsed = cancelSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new HttpError(400, "VALIDATION_ERROR", "Invalid cancellation payload", parsed.error.flatten());
+      }
+
+      const order = await prisma.order.findUnique({
+        where: { id: String(req.params.id) }
+      });
+
+      if (!order) {
+        throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+      if (order.userId !== req.userId!) {
+        throw new HttpError(403, "ORDER_FORBIDDEN", "You do not have access to this order");
+      }
+
+      if (!canCancelOrder(order.status as OrderStatus)) {
+        throw new HttpError(
+          409,
+          "CANCELLATION_NOT_ALLOWED",
+          `Order in status ${order.status} can no longer be cancelled (cancellation is only permitted in PLACED or ACCEPTED states)`
+        );
+      }
+
+      const updated = await prisma.order.update({
+        where: { id: order.id },
+        data: {
+          status: "CANCELLED",
+          cancelledAt: new Date(),
+          cancellationReason: parsed.data.reason ?? "Cancelled by user"
+        },
+        include: {
+          restaurant: { select: { id: true, name: true, city: true } },
+          items: { include: { dish: { select: { name: true } } } }
+        }
+      });
+
+      res.json({
+        order: formatOrder(updated),
+        timeline: buildOrderTimeline(updated.status as OrderStatus)
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   return router;
 }
