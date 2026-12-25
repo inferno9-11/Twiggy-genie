@@ -1,8 +1,34 @@
+"use client";
+
+import { useState } from "react";
+import { AuthScreen } from "@/components/AuthScreen";
+import { GenieWorkspace } from "@/components/GenieWorkspace";
+import type { UserProfile } from "@/types/genie";
+
 export default function HomePage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
+
+  if (!token || !user) {
+    return (
+      <AuthScreen
+        onAuthenticated={(newToken, newUser) => {
+          setToken(newToken);
+          setUser(newUser);
+        }}
+      />
+    );
+  }
+
   return (
-    <main>
-      <h1>Twiggy Genie</h1>
-      <p>Phase 1 foundation initialized. Web UI will be implemented in a later phase.</p>
-    </main>
+    <GenieWorkspace
+      token={token}
+      user={user}
+      onUserUpdated={setUser}
+      onLogout={() => {
+        setToken(null);
+        setUser(null);
+      }}
+    />
   );
 }
