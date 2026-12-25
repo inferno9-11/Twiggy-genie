@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "dataset:validate": "tsx data/scripts/validate-dataset.ts",
+    "evals": "tsx evals/run-evals.ts",
     "db:generate": "pnpm --filter @twiggy/database db:generate",
     "db:migrate": "pnpm --filter @twiggy/database db:migrate",
     "db:seed": "pnpm --filter @twiggy/database db:seed"
