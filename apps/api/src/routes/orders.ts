@@ -332,7 +332,7 @@ export function createOrdersRouter(
         await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
 
         return order;
-      });
+      }, { timeout: 20000 });
 
       res.status(201).json({ order: formatOrder(createdOrder) });
     } catch (error) {

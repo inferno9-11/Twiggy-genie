@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { SUPPORTED_DIETS, VEG_TYPES } from "@twiggy/shared";
+import { VEG_TYPES } from "@twiggy/shared";
 import { z } from "zod";
 import type { CommerceClient } from "../commerce-client.js";
 import { errorToolResult, jsonToolResult } from "./helpers.js";
@@ -32,6 +32,13 @@ interface MenuDishDto {
   rating: number;
 }
 
+const DIET_INPUT_ENUM = ["veg", "vegetarian", "jain", "eggetarian", "nonveg"] as const;
+
+function normalizeDietInput(diet?: (typeof DIET_INPUT_ENUM)[number]) {
+  if (!diet) return undefined;
+  return diet === "vegetarian" ? "veg" : diet;
+}
+
 export function registerDiscoveryTools(server: McpServer, client: CommerceClient): void {
   server.tool(
     "search_restaurants",
@@ -39,7 +46,7 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
     {
       city: z.string().trim().min(1).optional().describe("Indian city name (e.g., Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune)"),
       cuisine: z.string().trim().min(1).optional().describe("Cuisine filter (e.g., South Indian, North Indian, Chinese, Biryani)"),
-      diet: z.enum(SUPPORTED_DIETS).optional().describe("Dietary preference: veg, jain, eggetarian, or nonveg"),
+      diet: z.enum(DIET_INPUT_ENUM).optional().describe("Dietary preference: veg, jain, eggetarian, or nonveg"),
       max_budget: z.number().positive().optional().describe("Maximum dish price in INR"),
       min_rating: z.number().min(0).max(5).optional().describe("Minimum restaurant rating (0 to 5)"),
       is_open: z.boolean().optional().describe("Filter by open/closed status"),
@@ -50,7 +57,8 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
         const params = new URLSearchParams();
         if (args.city) params.set("city", args.city);
         if (args.cuisine) params.set("cuisine", args.cuisine);
-        if (args.diet) params.set("diet", args.diet);
+        const normalizedDiet = normalizeDietInput(args.diet);
+        if (normalizedDiet) params.set("diet", normalizedDiet);
         if (args.max_budget !== undefined) params.set("maxPrice", String(args.max_budget));
         if (args.min_rating !== undefined) params.set("minRating", String(args.min_rating));
         if (args.is_open !== undefined) params.set("isOpen", String(args.is_open));

@@ -14,6 +14,7 @@ export interface LlmToolCall {
     name: string;
     arguments: string;
   };
+  extra_content?: unknown;
 }
 
 export type LlmMessage =
@@ -59,7 +60,7 @@ export function resolveLlmConfig(env: Record<string, string | undefined> = proce
     return {
       apiKey: env.GEMINI_API_KEY,
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      model: env.GEMINI_MODEL ?? "gemini-2.5-flash"
+      model: env.GEMINI_MODEL ?? "gemini-3.5-flash-lite"
     };
   }
   if (env.OPENAI_API_KEY) {
@@ -92,26 +93,37 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     tools: LlmToolDefinition[];
     onToken?: (delta: string) => void;
   }): Promise<LlmCompletionResult> {
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`
-      },
-      body: JSON.stringify({
-        model: this.modelName,
-        messages,
-        tools,
-        tool_choice: "auto",
-        temperature: 0.2,
-        stream: true,
-        stream_options: { include_usage: true }
-      })
-    });
+    let res: Response | null = null;
+    const maxRetries = 3;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      res = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`
+        },
+        body: JSON.stringify({
+          model: this.modelName,
+          messages,
+          tools,
+          tool_choice: "auto",
+          temperature: 0.2,
+          stream: true,
+          stream_options: { include_usage: true }
+        })
+      });
 
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`LLM provider error (${res.status}): ${errText || res.statusText}`);
+      if (res.status !== 429 || attempt === maxRetries) {
+        break;
+      }
+
+      const waitMs = (attempt + 1) * 15000;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+
+    if (!res || !res.ok || !res.body) {
+      const errText = res ? await res.text().catch(() => "") : "No response";
+      throw new Error(`LLM provider error (${res?.status ?? 500}): ${errText || res?.statusText}`);
     }
 
     const reader = res.body.getReader();
@@ -143,6 +155,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
                 index: number;
                 id?: string;
                 function?: { name?: string; arguments?: string };
+                extra_content?: unknown;
               }>;
             };
           }>;
@@ -180,6 +193,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             if (tc.id) existing.id = tc.id;
             if (tc.function?.name) existing.function.name += tc.function.name;
             if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
+            if (tc.extra_content !== undefined) existing.extra_content = tc.extra_content;
             toolCallMap.set(tc.index, existing);
           }
         }
