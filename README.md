@@ -128,22 +128,27 @@ pnpm dataset:validate
     - Cart: `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:itemId`, `DELETE /api/cart/items/:itemId`, `DELETE /api/cart`
     - Orders & Lifecycle: `POST /api/orders/preview`, `POST /api/orders` (alias `/api/orders/place`), `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/:id/track`, `POST /api/orders/:id/advance` (alias `/simulate`), `POST /api/orders/:id/cancel`
   - **Guardrails (`packages/guardrails`)**: Deterministic backend enforcement for `veg`, `jain`, `eggetarian`, `nonveg`, fail-safe allergen blocking, budget limits, `> ₹2,000` high-value confirmation, and closed restaurant rejection
+  - **Remote MCP Server (`apps/mcp-server`)**:
+    - Streamable HTTP endpoint at `http://localhost:4001/mcp` (`GET /health` at `http://localhost:4001/health`)
+    - Bearer JWT authentication (`Authorization: Bearer <token>`, compatible with `POST /api/eval/token`)
+    - Exposes exactly 8 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+    - See [docs/MCP_SERVER.md](docs/MCP_SERVER.md) for MCP Inspector, Claude Desktop, and Cursor configuration
 - **Not Yet Implemented (Planned)**:
-  - Remote MCP server over Streamable HTTP (Phase 3) — **not operational yet**
   - Genie AI web application and conversational agent (Phase 4) — **not operational yet**
   - End-to-end intent evaluation suite (`evals/`)
 
-## Running the Commerce API Locally
+## Running Locally
+
+Start the Commerce API (`http://localhost:4000`) and Remote MCP Server (`http://localhost:4001/mcp`):
 
 ```bash
 pnpm --filter @twiggy/api dev
+pnpm --filter @twiggy/mcp-server dev
 ```
-
-Default port: `4000` (configured via `PORT` in `.env`).
 
 ## Phase Roadmap
 
 1. **Phase 1 (Done)**: Foundation, GitHub setup, dataset validation, Prisma schema & seeding.
 2. **Phase 2 (Done)**: Neon PostgreSQL setup & Twiggy Commerce API (auth, eval token, discovery, guardrails, cart, preview/place confirmation, order lifecycle).
-3. **Phase 3**: Remote MCP server (Streamable HTTP) and guardrails integration.
+3. **Phase 3 (Done)**: Remote MCP server (Streamable HTTP) with bearer JWT auth and 8 commerce tools.
 4. **Phase 4**: Genie AI Next.js web application and end-to-end intent evaluations.
