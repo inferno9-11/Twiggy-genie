@@ -19,6 +19,7 @@ pnpm db:seed
 ## 3. Commerce API & Remote MCP Server (Render)
 
 1. Connect `https://github.com/inferno9-11/Twiggy-genie` in Render using [render.yaml](../render.yaml).
+   > **Note**: Because `NODE_ENV=production` is set in Render `envVars`, [render.yaml](../render.yaml) passes `--prod=false` to `pnpm install --frozen-lockfile` so `prisma`, `typescript`, and `@types/*` `devDependencies` are installed during the build phase.
 2. Set secret environment variables for **`twiggy-commerce-api`**:
    - `DATABASE_URL` (Neon pooled URL)
    - `DATABASE_URL_UNPOOLED` (Neon direct URL)
