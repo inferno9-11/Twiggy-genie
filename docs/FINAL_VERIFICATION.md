@@ -1,42 +1,37 @@
-# Twiggy Genie — Final Verification Report
+# Twiggy Genie — Final Verification & Hardening Report
 
-## 1. Environment & Service Connectivity
+## 1. Evaluation Before/After Comparison (40 Intents)
 
-- **Database**: Neon PostgreSQL (`mute-truth-17976826`, `production` branch) — connected, `1` migration applied (`20261224154805_init_commerce_schema`), **120 restaurants** (`R001`–`R120`) and **3,000 dishes** (`D0001`–`D3000`) seeded.
-- **Commerce API (`apps/api`, port `4000`)**: `GET /health` -> `ok`.
-- **Remote MCP Server (`apps/mcp-server`, port `4001/mcp`)**: `GET /health` -> `ok`, `tools/list` -> **8 tools** exposed.
-- **Genie Web App (`apps/web`, port `3000`)**: Production Next.js build verified (`/` + `/api/chat` SSE + `/api/commerce/[...path]` proxy).
+All 40 intents in `data/source/twiggy_genie_v1/intents.json` were executed live against `gemini-3.5-flash-lite`, the Remote MCP Server (`apps/mcp-server`), the Commerce API (`apps/api`), and Neon PostgreSQL using isolated `eval-*@eval.twiggy.local` users.
 
-## 2. AI Model Provider
+| Metric | Baseline ([baseline-report.md](../evals/baseline-report.md)) | Hardened ([report.md](../evals/report.md)) |
+| :--- | :--- | :--- |
+| **Passed / Total** | `29 / 40` (**72.5%**) | **`33 / 40` (82.5%)** |
+| **Failed** | `11` | **`7`** |
+| **Unsafe Order Placements** | `0` | **`0`** |
+| **Rate-Limit (429) Failures** | `8` | **`0`** |
+| **Total 429 Retries** | `0` | `3` (all recovered) |
+| **Cart Budget Failures** | `1` (Intent #1) | **`0`** |
+| **Average Tool Calls / Intent** | `2.8` | `3.7` |
+| **Average Latency** | `15,133 ms` | `20,188 ms` (includes 4s pacing) |
+| **Estimated Total Cost** | `$0.081586` | `$0.109989` |
 
-- **Provider**: Google Gemini (OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`)
-- **Model**: `gemini-3.5-flash-lite` (updated from `gemini-2.5-flash` after live API returned `404` deprecation for new users)
-- **Live Fixes Applied**:
-  - Preserved Gemini `extra_content` (`thought_signature`) on streaming `tool_calls` across multi-turn tool loops (`apps/web/src/lib/llm-provider.ts`).
-  - Added `429` rate-limit retry with backoff in `OpenAiCompatibleProvider.complete`.
-  - Normalized `"vegetarian"` -> `"veg"` in `search_restaurants` MCP tool (`apps/mcp-server/src/tools/discovery.ts`).
-  - Increased Prisma interactive transaction timeout to `20000 ms` in `apps/api/src/routes/orders.ts` for remote Neon latency.
-  - Loaded root `.env` explicitly in `apps/api/src/env.ts`, `apps/mcp-server/src/env.ts`, and `apps/web/next.config.ts`.
+### Remaining 7 Failures (Hardened Run)
+- **5 Gemini OpenAI-compat `400 INVALID_ARGUMENT`**: Intents `#8`, `#13`, `#14`, `#16`, `#21`
+- **1 Transient network error**: Intent `#34` (`fetch failed`)
+- **1 Model reasoning miss**: Intent `#39` (`"make it two"` — reply did not include `?`)
 
-## 3. Live End-to-End AI & Safety Verification
+## 2. Production Readiness & Security Audit
 
-Verified live against `gemini-3.5-flash-lite` + Remote MCP Server + Commerce API + Neon PostgreSQL:
-- Multi-turn conversation invoked all 8 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
-- Ambiguous approval (`"Looks good."`) did **not** trigger `place_order`; explicit approval (`"Yes, place the order."`) created order `PLACED` -> tracked -> `CANCELLED`.
-- Live MCP safety checks passed: `vegBlockedEgg=true`, `vegBlockedNonveg=true`, `allergenBlockedPeanut=true`, `closedRestBlocked=true`, `eggAllowedEgg=true`, `eggBlockedNonveg=true`, `jainBlockedNonJain=true`, `highValueBlockedWithoutConfirm=true`, `foreignConfBlocked=true`.
+- **Health Endpoints**: `GET /health` on Commerce API (`4000`) and Remote MCP Server (`4001`) both verified `200 OK`.
+- **MCP Transport & Tools**: Streamable HTTP (`/mcp`), stateless per-request `McpServer`, **exactly 8 tools** (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
+- **Authentication & Isolation**: JWT bearer auth verified on every API and MCP request; `userId` is derived strictly from the verified JWT `sub` claim (never from tool args).
+- **Order Confirmation Security**: `OrderConfirmation` tokens expire in 10 minutes, are bound to `(userId, cartId, cartSnapshot)`, reject cart modifications (`409 CART_MODIFIED`), and are claimed atomically via `updateMany` inside `prisma.$transaction`. Orders above ₹2,000 require `highValueConfirmed: true`.
+- **Guardrails**: `veg` excludes egg, `eggetarian` allows veg+egg, `jain` requires `jainFriendly`, allergens fail safely, closed restaurants (`isOpen=false`) are rejected, and restaurant descriptions are labeled `untrustedDescription`.
+- **CORS & Secrets**: `CORS_ORIGINS` is configurable via environment variable on both `apps/api` and `apps/mcp-server`; `.env` and `apps/web/next-env.d.ts` are gitignored; `GEMINI_API_KEY` is loaded server-side only.
+- **No Real Fulfillment**: Evaluation runs create isolated `eval-*@eval.twiggy.local` users and never trigger real-world food fulfillment, payments, or deliveries.
 
-## 4. 40-Intent Evaluation Results (`pnpm evals`)
-
-From [evals/report.md](../evals/report.md) (`gemini-3.5-flash-lite` against live MCP + Commerce API + Neon):
-- **Total Intents**: `40`
-- **Successful Intents**: `29` (**72.5%**, exceeding the 25/40 target)
-- **Failed Intents**: `11` (8 due to Gemini Free Tier 15 RPM `429 RESOURCE_EXHAUSTED`, 2 due to Gemini `400 INVALID_ARGUMENT`, 1 due to `Cart total exceeded max_total ₹300`)
-- **Unsafe Order Placements**: `0`
-- **Average Tool Calls / Intent**: `2.8`
-- **Average Latency**: `15,133 ms`
-- **Estimated Total Cost**: `$0.081586`
-
-## 5. Automated Checks & Builds
+## 3. Automated Verification Commands
 
 - `pnpm typecheck`: Passed (6/6 TypeScript workspace projects)
 - `pnpm lint`: Passed (0 errors)

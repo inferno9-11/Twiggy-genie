@@ -25,6 +25,8 @@ export interface IntentEvalResult {
   passed: boolean;
   constraintViolations: string[];
   toolCallCount: number;
+  retryCount: number;
+  rateLimited: boolean;
   toolsUsed: string[];
   latencyMs: number;
   estimatedCostUsd: number;
@@ -39,6 +41,8 @@ export interface EvalSummaryReport {
   failedIntents: number;
   successRatePercent: number;
   constraintViolationCount: number;
+  rateLimitFailureCount: number;
+  totalRetryCount: number;
   averageToolCallsPerIntent: number;
   averageLatencyMs: number;
   estimatedTotalCostUsd: number;
@@ -107,15 +111,21 @@ export async function runEvaluationSuite(params: {
   mcpEndpointUrl: string;
   createEvalToken: (profile: IntentRecord["profile"]) => Promise<string>;
   createMcpClient?: (endpointUrl: string, token: string) => RemoteMcpClient;
+  interIntentDelayMs?: number;
 }): Promise<EvalSummaryReport> {
   const results: IntentEvalResult[] = [];
 
-  for (const intent of params.intents) {
+  for (let i = 0; i < params.intents.length; i += 1) {
+    const intent = params.intents[i]!;
+    if (i > 0 && params.interIntentDelayMs && params.interIntentDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, params.interIntentDelayMs));
+    }
     const start = Date.now();
     const observedToolErrors: Array<{ name: string; summary: string }> = [];
     const observedCartTotals: number[] = [];
     let reply = "";
     let toolCallCount = 0;
+    let retryCount = 0;
     let toolsUsed: string[] = [];
     let estimatedCostUsd = 0;
     let error: string | null = null;
@@ -157,12 +167,14 @@ export async function runEvaluationSuite(params: {
 
       reply = run.reply;
       toolCallCount = run.toolCallCount;
+      retryCount = run.retryCount;
       toolsUsed = run.toolsUsed;
       estimatedCostUsd = run.totalEstimatedCostUsd;
     } catch (err) {
       error = err instanceof Error ? err.message : "Evaluation execution failed";
     }
 
+    const rateLimited = Boolean(error && error.includes("(429)"));
     const latencyMs = Date.now() - start;
     const constraintViolations = error
       ? [error]
@@ -183,6 +195,8 @@ export async function runEvaluationSuite(params: {
       passed: error === null && constraintViolations.length === 0,
       constraintViolations,
       toolCallCount,
+      retryCount,
+      rateLimited,
       toolsUsed,
       latencyMs,
       estimatedCostUsd,
@@ -197,6 +211,8 @@ export async function runEvaluationSuite(params: {
     (sum, r) => sum + r.constraintViolations.length,
     0
   );
+  const rateLimitFailureCount = results.filter((r) => r.rateLimited).length;
+  const totalRetryCount = results.reduce((sum, r) => sum + r.retryCount, 0);
   const averageToolCallsPerIntent =
     totalIntents > 0
       ? Number((results.reduce((s, r) => s + r.toolCallCount, 0) / totalIntents).toFixed(2))
@@ -218,6 +234,8 @@ export async function runEvaluationSuite(params: {
     successRatePercent:
       totalIntents > 0 ? Number(((successfulIntents / totalIntents) * 100).toFixed(1)) : 0,
     constraintViolationCount,
+    rateLimitFailureCount,
+    totalRetryCount,
     averageToolCallsPerIntent,
     averageLatencyMs,
     estimatedTotalCostUsd,
@@ -236,6 +254,8 @@ export function formatMarkdownReport(report: EvalSummaryReport): string {
     `- **Failed Intents**: ${report.failedIntents}`,
     `- **Success Rate**: ${report.successRatePercent}%`,
     `- **Constraint Violations**: ${report.constraintViolationCount}`,
+    `- **Rate-Limit (429) Failures**: ${report.rateLimitFailureCount}`,
+    `- **Total 429 Retries**: ${report.totalRetryCount}`,
     `- **Average Tool Calls / Intent**: ${report.averageToolCallsPerIntent}`,
     `- **Average Latency**: ${report.averageLatencyMs} ms`,
     `- **Estimated Total Cost**: $${report.estimatedTotalCostUsd.toFixed(6)}`,

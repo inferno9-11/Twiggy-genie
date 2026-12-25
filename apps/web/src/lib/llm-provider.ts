@@ -25,6 +25,7 @@ export type LlmMessage =
 export interface LlmCompletionResult {
   content: string;
   toolCalls: LlmToolCall[];
+  retryCount?: number;
   usage?: {
     promptTokens: number;
     completionTokens: number;
@@ -94,7 +95,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     onToken?: (delta: string) => void;
   }): Promise<LlmCompletionResult> {
     let res: Response | null = null;
-    const maxRetries = 3;
+    let retryCount = 0;
+    const maxRetries = 4;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -117,7 +119,20 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         break;
       }
 
-      const waitMs = (attempt + 1) * 15000;
+      retryCount += 1;
+      const retryAfterHeader = res.headers.get("retry-after");
+      const errBodyText = await res.text().catch(() => "");
+      const bodyRetryMatch = errBodyText.match(/"retryDelay"\s*:\s*"(\d+)s"/);
+      const headerSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+      const parsedDelaySec = bodyRetryMatch
+        ? Number(bodyRetryMatch[1])
+        : Number.isFinite(headerSeconds)
+          ? headerSeconds
+          : 0;
+
+      const expBackoffMs = Math.min(60000, 5000 * Math.pow(2, attempt));
+      const jitterMs = Math.floor(Math.random() * 2000);
+      const waitMs = Math.max(parsedDelaySec * 1000 + 1000, expBackoffMs) + jitterMs;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
 
@@ -203,6 +218,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     return {
       content,
       toolCalls: [...toolCallMap.entries()].sort((a, b) => a[0] - b[0]).map(([, tc]) => tc),
+      retryCount,
       usage
     };
   }

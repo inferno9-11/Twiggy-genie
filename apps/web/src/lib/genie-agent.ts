@@ -26,6 +26,7 @@ export interface GenieAgentCallbacks {
 export interface GenieRunResult {
   reply: string;
   toolCallCount: number;
+  retryCount: number;
   totalEstimatedCostUsd: number;
   toolsUsed: string[];
 }
@@ -51,7 +52,8 @@ function buildSystemPrompt(profile: GenieUserContext): string {
     "3. Respect the user's diet (veg excludes egg, jain requires jainFriendly, eggetarian allows veg+egg) and allergen restrictions. If a request conflicts with an allergen or diet, refuse or suggest a safe alternative.",
     "4. Ask a concise clarifying question when essential info is missing or ambiguous (e.g., vague request like 'something nice' without dish/cuisine).",
     "5. NEVER call place_order without first calling preview_order AND receiving explicit user approval (e.g. 'Yes, place the order', 'Confirm my order', 'Go ahead').",
-    "6. If the order total exceeds ₹2,000, inform the user and require explicit high-value confirmation before setting highValueConfirmed=true."
+    "6. If the order total exceeds ₹2,000, inform the user and require explicit high-value confirmation before setting highValueConfirmed=true.",
+    "7. Every order includes a ₹40 delivery fee. When the user specifies a maximum total budget (e.g. 'under 300'), ensure dish price + ₹40 <= that budget."
   ].join("\n");
 }
 
@@ -124,6 +126,7 @@ export async function runGenieAgent(params: {
   const seenToolCalls = new Set<string>();
   const toolsUsed: string[] = [];
   let toolCallCount = 0;
+  let retryCount = 0;
   let totalEstimatedCostUsd = 0;
   let finalReply = "";
 
@@ -136,6 +139,7 @@ export async function runGenieAgent(params: {
       }
     });
 
+    retryCount += completion.retryCount ?? 0;
     if (completion.usage) {
       totalEstimatedCostUsd += completion.usage.estimatedCostUsd;
     }
@@ -235,6 +239,7 @@ export async function runGenieAgent(params: {
   return {
     reply: finalReply,
     toolCallCount,
+    retryCount,
     totalEstimatedCostUsd: Number(totalEstimatedCostUsd.toFixed(6)),
     toolsUsed
   };

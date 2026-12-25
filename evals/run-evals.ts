@@ -42,6 +42,7 @@ async function main(): Promise<void> {
     intents,
     llm,
     mcpEndpointUrl,
+    interIntentDelayMs: 4000,
     createEvalToken: async (profile: IntentRecord["profile"]) => {
       const res = await fetch(`${commerceApiUrl}/api/eval/token`, {
         method: "POST",
