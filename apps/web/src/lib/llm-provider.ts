@@ -44,7 +44,7 @@ export interface LlmProvider {
 export class MissingLlmKeyError extends Error {
   constructor() {
     super(
-      "No LLM API key is configured. Set OPENAI_API_KEY (or GEMINI_API_KEY) in .env to enable live AI chat and model evaluation."
+      "No LLM API key is configured. Set GEMINI_API_KEY (recommended: Gemini 2.5 Flash) or OPENAI_API_KEY in .env to enable live AI chat and model evaluation."
     );
     this.name = "MissingLlmKeyError";
   }
@@ -55,18 +55,18 @@ export function resolveLlmConfig(env: Record<string, string | undefined> = proce
   baseUrl: string;
   model: string;
 } {
-  if (env.OPENAI_API_KEY) {
-    return {
-      apiKey: env.OPENAI_API_KEY,
-      baseUrl: (env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
-      model: env.OPENAI_MODEL ?? "gpt-4o-mini"
-    };
-  }
   if (env.GEMINI_API_KEY) {
     return {
       apiKey: env.GEMINI_API_KEY,
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
       model: env.GEMINI_MODEL ?? "gemini-2.5-flash"
+    };
+  }
+  if (env.OPENAI_API_KEY) {
+    return {
+      apiKey: env.OPENAI_API_KEY,
+      baseUrl: (env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
+      model: env.OPENAI_MODEL ?? "gpt-4o-mini"
     };
   }
   throw new MissingLlmKeyError();

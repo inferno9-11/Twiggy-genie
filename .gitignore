@@ -25,4 +25,7 @@ coverage/
 
 # Prisma generated files (if emitted locally)
 packages/database/src/generated/
+
+# Next.js generated type declarations
+apps/web/next-env.d.ts
 .neon

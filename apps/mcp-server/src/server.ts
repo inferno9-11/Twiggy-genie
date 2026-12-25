@@ -21,7 +21,10 @@ export function createMcpApp({
   registerTools = []
 }: McpAppDependencies): Express {
   const app = express();
-  app.use(cors());
+  const allowedOrigins = process.env.CORS_ORIGINS
+    ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean)
+    : undefined;
+  app.use(cors(allowedOrigins ? { origin: allowedOrigins } : undefined));
   app.use(express.json());
 
   app.get("/health", (_req, res) => {
