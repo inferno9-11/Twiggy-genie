@@ -1,11 +1,12 @@
 import { validateMcpEnv } from "./env.js";
 import { createMcpApp } from "./server.js";
+import { registerDiscoveryTools } from "./tools/discovery.js";
 
 const env = validateMcpEnv();
 const app = createMcpApp({
   jwtSecret: env.JWT_SECRET,
   commerceApiUrl: env.COMMERCE_API_URL,
-  registerTools: []
+  registerTools: [registerDiscoveryTools]
 });
 
 app.listen(env.MCP_PORT, () => {
