@@ -133,17 +133,28 @@ pnpm dataset:validate
     - Bearer JWT authentication (`Authorization: Bearer <token>`, compatible with `POST /api/eval/token`)
     - Exposes exactly 8 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
     - See [docs/MCP_SERVER.md](docs/MCP_SERVER.md) for MCP Inspector, Claude Desktop, and Cursor configuration
-- **Not Yet Implemented (Planned)**:
-  - Genie AI web application and conversational agent (Phase 4) — **not operational yet**
-  - End-to-end intent evaluation suite (`evals/`)
+  - **Genie AI Web Application (`apps/web`)**:
+    - Next.js 15 + React 19 conversational ordering UI with Sign In, Sign Up, and Quick Eval auth
+    - Streaming SSE chat (`POST /api/chat`) connected to the Remote MCP Server (`http://localhost:4001/mcp`) with visible tool traces
+    - Live Cart, Order Confirmation (`preview_order` -> explicit approval -> `place_order`), Order Tracking/Cancellation, and Dietary Profile panels
+    - See [docs/GENIE_WEB_APP.md](docs/GENIE_WEB_APP.md)
+  - **Evaluation Framework (`evals/`)**:
+    - Automated 40-intent evaluation runner (`pnpm evals`) generating `evals/results.json` and `evals/report.md`
 
 ## Running Locally
 
-Start the Commerce API (`http://localhost:4000`) and Remote MCP Server (`http://localhost:4001/mcp`):
+Start all three services (Commerce API, Remote MCP Server, and Genie Web App):
 
 ```bash
 pnpm --filter @twiggy/api dev
 pnpm --filter @twiggy/mcp-server dev
+pnpm --filter @twiggy/web dev
+```
+
+Run the 40-intent evaluation suite (requires `OPENAI_API_KEY` or `GEMINI_API_KEY` in `.env`):
+
+```bash
+pnpm evals
 ```
 
 ## Phase Roadmap
@@ -151,4 +162,4 @@ pnpm --filter @twiggy/mcp-server dev
 1. **Phase 1 (Done)**: Foundation, GitHub setup, dataset validation, Prisma schema & seeding.
 2. **Phase 2 (Done)**: Neon PostgreSQL setup & Twiggy Commerce API (auth, eval token, discovery, guardrails, cart, preview/place confirmation, order lifecycle).
 3. **Phase 3 (Done)**: Remote MCP server (Streamable HTTP) with bearer JWT auth and 8 commerce tools.
-4. **Phase 4**: Genie AI Next.js web application and end-to-end intent evaluations.
+4. **Phase 4 (Done)**: Genie AI Next.js web application and 40-intent evaluation framework.
