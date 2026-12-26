@@ -1,22 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const COMMERCE_API_URL = (process.env.COMMERCE_API_URL ?? "http://localhost:4000").replace(
-  /\/+$/,
-  ""
-);
+import { buildUpstreamCommerceUrl } from "../../../../lib/commerce-proxy";
 
 async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
   const { path } = await context.params;
-  const targetUrl = new URL(`${COMMERCE_API_URL}/api/${path.join("/")}`);
-  req.nextUrl.searchParams.forEach((value, key) => {
-    targetUrl.searchParams.set(key, value);
-  });
+  const commerceApiUrl = process.env.COMMERCE_API_URL ?? "http://localhost:4000";
+  const targetUrl = buildUpstreamCommerceUrl(commerceApiUrl, path, req.nextUrl.searchParams);
 
   const headers: Record<string, string> = {
-    "Content-Type": "application/json"
+    "Content-Type": req.headers.get("content-type") ?? "application/json"
   };
   const auth = req.headers.get("authorization");
   if (auth) {
