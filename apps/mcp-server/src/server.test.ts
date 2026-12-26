@@ -3,7 +3,7 @@ import { Duplex } from "node:stream";
 import type { Express } from "express";
 import jwt from "jsonwebtoken";
 import { describe, expect, it } from "vitest";
-import type { FetchLike } from "./commerce-client.js";
+import { CommerceClient, normalizeCommerceApiUrl, type FetchLike } from "./commerce-client.js";
 import { createMcpApp } from "./server.js";
 import { registerCommerceTools } from "./tools/commerce.js";
 import { registerDiscoveryTools } from "./tools/discovery.js";
@@ -378,6 +378,18 @@ describe("Twiggy Genie Remote MCP Server", () => {
     expect(search.isError).toBeUndefined();
     expect(search.content[0]?.text).toContain("untrusted catalog data");
 
+    const searchEmpty = await callTool("search_restaurants", {});
+    expect(searchEmpty.isError).toBeUndefined();
+    expect(searchEmpty.content[0]?.text).toContain("R001");
+
+    const searchPuneVeg = await callTool("search_restaurants", { city: "Pune", diet: "veg" });
+    expect(searchPuneVeg.isError).toBeUndefined();
+    expect(searchPuneVeg.content[0]?.text).toContain("Chaat Hub 1");
+
+    const searchInvalid = await callTool("search_restaurants", { min_rating: 99 });
+    expect(searchInvalid.isError).toBe(true);
+    expect(searchInvalid.content[0]?.text).toContain("min_rating");
+
     const menu = await callTool("get_menu", { restaurant_id: "R001" });
     expect(menu.isError).toBeUndefined();
     expect(menu.content[0]?.text).toContain("D0001");
@@ -428,5 +440,26 @@ describe("Twiggy Genie Remote MCP Server", () => {
     const cancelled = await callTool("cancel_order", { order_id: orderId, reason: "Testing cancel" });
     expect(cancelled.isError).toBeUndefined();
     expect(cancelled.content[0]?.text).toContain("CANCELLED");
+  });
+
+  it("normalizes Commerce API base URL and surfaces timeout errors cleanly", async () => {
+    expect(normalizeCommerceApiUrl("https://twiggy-commerce-api-hq3f.onrender.com/api/")).toBe(
+      "https://twiggy-commerce-api-hq3f.onrender.com"
+    );
+
+    const hangingFetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new Error("aborted"));
+        });
+      });
+
+    const client = new CommerceClient(
+      "https://twiggy-commerce-api-hq3f.onrender.com/api",
+      "token",
+      hangingFetch,
+      20
+    );
+    await expect(client.request("/api/restaurants?limit=20")).rejects.toThrow(/timed out after 20ms/);
   });
 });

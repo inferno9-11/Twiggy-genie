@@ -53,6 +53,10 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
       limit: z.number().int().min(1).max(50).optional().describe("Maximum number of restaurants to return (default 20)")
     },
     async (args) => {
+      const startMs = Date.now();
+      const argKeys = Object.keys(args).filter(
+        (k) => args[k as keyof typeof args] !== undefined
+      );
       try {
         const params = new URLSearchParams();
         if (args.city) params.set("city", args.city);
@@ -64,8 +68,20 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
         if (args.is_open !== undefined) params.set("isOpen", String(args.is_open));
         params.set("limit", String(args.limit ?? 20));
 
+        const requestPath = `/api/restaurants?${params.toString()}`;
         const data = await client.request<{ restaurants: RestaurantDto[]; total: number }>(
-          `/api/restaurants?${params.toString()}`
+          requestPath
+        );
+
+        console.info(
+          JSON.stringify({
+            event: "mcp_tool_ok",
+            tool: "search_restaurants",
+            argKeys,
+            path: requestPath,
+            total: data.total,
+            elapsedMs: Date.now() - startMs
+          })
         );
 
         return jsonToolResult({
@@ -86,6 +102,15 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
           }))
         });
       } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "mcp_tool_error",
+            tool: "search_restaurants",
+            argKeys,
+            elapsedMs: Date.now() - startMs,
+            message: error instanceof Error ? error.message : "Unknown error"
+          })
+        );
         return errorToolResult(error);
       }
     }

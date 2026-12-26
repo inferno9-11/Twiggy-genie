@@ -58,20 +58,33 @@ function buildSystemPrompt(profile: GenieUserContext): string {
 }
 
 function toLlmTools(mcpTools: McpToolDefinition[]): LlmToolDefinition[] {
-  return mcpTools.map((t) => ({
-    type: "function",
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.inputSchema
-    }
-  }));
+  return mcpTools.map((t) => {
+    const schema = { ...t.inputSchema };
+    delete schema.$schema;
+    return {
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: schema
+      }
+    };
+  });
 }
 
-function summarizeToolResult(name: string, parsed: unknown, isError: boolean): string {
+function summarizeToolResult(
+  name: string,
+  parsed: unknown,
+  isError: boolean,
+  rawText = ""
+): string {
   if (isError) {
     const err = (parsed as { error?: { message?: string } } | undefined)?.error;
-    return err?.message ?? "Tool failed";
+    if (err?.message) {
+      return err.message;
+    }
+    const trimmed = rawText.trim();
+    return trimmed ? trimmed.slice(0, 200) : "Tool failed";
   }
   if (name === "search_restaurants") {
     const total = (parsed as { total?: number } | undefined)?.total ?? 0;
@@ -170,10 +183,26 @@ export async function runGenieAgent(params: {
       const argsKey = `${fnName}:${tc.function.arguments}`;
 
       let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = tc.function.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
-      } catch {
-        parsedArgs = {};
+      if (tc.function.arguments && tc.function.arguments.trim()) {
+        try {
+          parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+        } catch {
+          const invalidArgsMsg = JSON.stringify({
+            error: {
+              code: "INVALID_TOOL_ARGUMENTS",
+              message: `Invalid JSON arguments provided for ${fnName}`
+            }
+          });
+          callbacks?.onToolStart?.({ id: tc.id, name: fnName, argsSummary: "{}" });
+          callbacks?.onToolResult?.({
+            id: tc.id,
+            name: fnName,
+            status: "error",
+            summary: `Invalid JSON arguments for ${fnName}`
+          });
+          conversation.push({ role: "tool", tool_call_id: tc.id, content: invalidArgsMsg });
+          continue;
+        }
       }
 
       const argsSummary = JSON.stringify(parsedArgs);
@@ -220,7 +249,7 @@ export async function runGenieAgent(params: {
       onStage?.("mcp_tool_call_start", { tool: fnName });
       const result = await mcp.callTool(fnName, parsedArgs, signal);
       onStage?.("mcp_tool_call_done", { tool: fnName, isError: result.isError });
-      const summary = summarizeToolResult(fnName, result.parsed, result.isError);
+      const summary = summarizeToolResult(fnName, result.parsed, result.isError, result.text);
 
       callbacks?.onToolResult?.({
         id: tc.id,
