@@ -153,4 +153,99 @@ describe("runGenieAgent", () => {
     expect((placedOrder as { id: string }).id).toBe("ord_123");
     expect(result.reply).toContain("ord_123");
   });
+
+  it("enforces exact displayed restaurant ID when user selects the first or second restaurant", async () => {
+    const displayed = [
+      { id: "R017", name: "Masala Kitchen 17" },
+      { id: "R047", name: "Coastal Point 47" }
+    ];
+
+    let step = 0;
+    const llmFirst: LlmProvider = {
+      modelName: "mock-model",
+      complete: async ({ messages }): Promise<LlmCompletionResult> => {
+        step += 1;
+        if (step === 1) {
+          // Model initially tries wrong restaurant R047 for "first restaurant"
+          return {
+            content: "",
+            toolCalls: [
+              { id: "t1", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R047"}' } }
+            ]
+          };
+        }
+        if (step === 2) {
+          const mismatch = messages.find(
+            (m) => m.role === "tool" && m.content.includes("RESTAURANT_SELECTION_MISMATCH")
+          );
+          expect(mismatch).toBeDefined();
+          return {
+            content: "",
+            toolCalls: [
+              { id: "t2", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R017"}' } }
+            ]
+          };
+        }
+        return { content: "Here is the menu for Masala Kitchen 17 (R017).", toolCalls: [] };
+      }
+    };
+
+    const mcp = createMockMcp({
+      get_menu: (args) => ({
+        isError: false,
+        text: JSON.stringify({
+          restaurant: {
+            id: args.restaurant_id,
+            name: args.restaurant_id === "R017" ? "Masala Kitchen 17" : "Coastal Point 47"
+          },
+          total: 1,
+          dishes: [{ dishId: "D0401", name: "Paneer Tikka", price: 220 }]
+        }),
+        parsed: {
+          restaurant: {
+            id: args.restaurant_id,
+            name: args.restaurant_id === "R017" ? "Masala Kitchen 17" : "Coastal Point 47"
+          },
+          total: 1
+        }
+      })
+    });
+
+    const firstRes = await runGenieAgent({
+      llm: llmFirst,
+      mcp,
+      recentRestaurants: displayed,
+      userMessages: [{ role: "user", content: "Show me the menu for the first restaurant" }],
+      userProfile: { diet: "veg", allergens: [], city: "Pune" }
+    });
+    expect(firstRes.toolsUsed).toEqual(["get_menu"]);
+    expect(firstRes.reply).toContain("Masala Kitchen 17");
+
+    let step2 = 0;
+    const llmSecond: LlmProvider = {
+      modelName: "mock-model",
+      complete: async (): Promise<LlmCompletionResult> => {
+        step2 += 1;
+        if (step2 === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "t3", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R047"}' } }
+            ]
+          };
+        }
+        return { content: "Here is the menu for Coastal Point 47 (R047).", toolCalls: [] };
+      }
+    };
+
+    const secondRes = await runGenieAgent({
+      llm: llmSecond,
+      mcp,
+      recentRestaurants: displayed,
+      userMessages: [{ role: "user", content: "Show me the second restaurant menu" }],
+      userProfile: { diet: "veg", allergens: [], city: "Pune" }
+    });
+    expect(secondRes.toolsUsed).toEqual(["get_menu"]);
+    expect(secondRes.reply).toContain("Coastal Point 47");
+  });
 });

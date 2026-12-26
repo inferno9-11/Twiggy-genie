@@ -8,6 +8,11 @@ export interface GenieUserContext {
   defaultBudget?: number | null;
 }
 
+export interface RestaurantRef {
+  id: string;
+  name: string;
+}
+
 export interface GenieAgentCallbacks {
   onToken?: (text: string) => void;
   onToolStart?: (event: { id: string; name: string; argsSummary: string }) => void;
@@ -18,6 +23,7 @@ export interface GenieAgentCallbacks {
     summary: string;
     data?: unknown;
   }) => void;
+  onRestaurantsDisplayed?: (restaurants: RestaurantRef[]) => void;
   onCartUpdated?: (cart: unknown) => void;
   onConfirmationRequired?: (confirmation: unknown) => void;
   onOrderPlaced?: (order: unknown) => void;
@@ -42,8 +48,21 @@ export function isExplicitOrderApproval(text: string): boolean {
   return EXPLICIT_APPROVAL_REGEX.test(lower);
 }
 
-function buildSystemPrompt(profile: GenieUserContext): string {
-  return [
+export function resolveOrdinalRestaurantIndex(text: string): number | null {
+  const lower = text.toLowerCase();
+  if (/\b(first|1st)\b/.test(lower)) return 0;
+  if (/\b(second|2nd)\b/.test(lower)) return 1;
+  if (/\b(third|3rd)\b/.test(lower)) return 2;
+  if (/\b(fourth|4th)\b/.test(lower)) return 3;
+  if (/\b(fifth|5th)\b/.test(lower)) return 4;
+  return null;
+}
+
+function buildSystemPrompt(
+  profile: GenieUserContext,
+  recentRestaurants: RestaurantRef[] = []
+): string {
+  const lines = [
     "You are Twiggy Genie, an AI food discovery and ordering assistant.",
     `User profile: city=${profile.city}, diet=${profile.diet}, allergens=${profile.allergens.length > 0 ? profile.allergens.join(", ") : "none"}, defaultBudget=${profile.defaultBudget ? `₹${profile.defaultBudget}` : "none"}.`,
     "CRITICAL RULES:",
@@ -53,8 +72,20 @@ function buildSystemPrompt(profile: GenieUserContext): string {
     "4. Ask a concise clarifying question when essential info is missing or ambiguous (e.g., vague request like 'something nice' without dish/cuisine).",
     "5. NEVER call place_order without first calling preview_order AND receiving explicit user approval (e.g. 'Yes, place the order', 'Confirm my order', 'Go ahead').",
     "6. If the order total exceeds ₹2,000, inform the user and require explicit high-value confirmation before setting highValueConfirmed=true.",
-    "7. Every order includes a ₹40 delivery fee. When the user specifies a maximum total budget (e.g. 'under 300'), ensure dish price + ₹40 <= that budget."
-  ].join("\n");
+    "7. Every order includes a ₹40 delivery fee. When the user specifies a maximum total budget (e.g. 'under 300'), ensure dish price + ₹40 <= that budget.",
+    "8. For dietary preferences (vegetarian, veg, jain, eggetarian, nonveg), use the `diet` parameter in `search_restaurants` — NEVER pass 'vegetarian' or 'veg' as `cuisine`. Only pass `cuisine` when the user explicitly names a cuisine like North Indian or Chinese.",
+    "9. When listing restaurants, ALWAYS include each restaurant's exact ID in parentheses, e.g. `1. Masala Kitchen 17 (ID: R017)`. When the user selects an ordinal restaurant ('the first restaurant', 'the second restaurant'), call `get_menu` with that exact restaurant's ID from the displayed list—do NOT run a fresh search or substitute another restaurant."
+  ];
+
+  if (recentRestaurants.length > 0) {
+    const formatted = recentRestaurants
+      .slice(0, 15)
+      .map((r, idx) => `${idx + 1}. ${r.name} (ID: ${r.id})`)
+      .join("\n");
+    lines.push(`Currently displayed search_restaurants list (exact order):\n${formatted}`);
+  }
+
+  return lines.join("\n");
 }
 
 function toLlmTools(mcpTools: McpToolDefinition[]): LlmToolDefinition[] {
@@ -121,12 +152,23 @@ export async function runGenieAgent(params: {
   mcp: RemoteMcpClient;
   userMessages: Array<{ role: "user" | "assistant"; content: string }>;
   userProfile: GenieUserContext;
+  recentRestaurants?: RestaurantRef[];
   callbacks?: GenieAgentCallbacks;
   maxIterations?: number;
   signal?: AbortSignal;
   onStage?: (stage: string, meta?: Record<string, unknown>) => void;
 }): Promise<GenieRunResult> {
-  const { llm, mcp, userMessages, userProfile, callbacks, maxIterations = 8, signal, onStage } = params;
+  const {
+    llm,
+    mcp,
+    userMessages,
+    userProfile,
+    recentRestaurants = [],
+    callbacks,
+    maxIterations = 8,
+    signal,
+    onStage
+  } = params;
 
   onStage?.("mcp_initialize_start");
   await mcp.initialize(signal);
@@ -134,12 +176,15 @@ export async function runGenieAgent(params: {
   onStage?.("mcp_initialize_done", { toolCount: mcpTools.length });
   const llmTools = toLlmTools(mcpTools);
 
+  let trackedRestaurants: RestaurantRef[] = [...recentRestaurants];
+
   const conversation: LlmMessage[] = [
-    { role: "system", content: buildSystemPrompt(userProfile) },
+    { role: "system", content: buildSystemPrompt(userProfile, trackedRestaurants) },
     ...userMessages.map((m) => ({ role: m.role, content: m.content }))
   ];
 
   const lastUserMessage = [...userMessages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const ordinalSelectionIdx = resolveOrdinalRestaurantIndex(lastUserMessage);
   const seenToolCalls = new Set<string>();
   const toolsUsed: string[] = [];
   let toolCallCount = 0;
@@ -243,6 +288,43 @@ export async function runGenieAgent(params: {
         continue;
       }
 
+      // Guard: enforce ordinal restaurant selection against displayed search results
+      if (fnName === "get_menu" && ordinalSelectionIdx !== null && trackedRestaurants.length > 0) {
+        const expected = trackedRestaurants[ordinalSelectionIdx];
+        if (!expected) {
+          const outOfRangeMsg = JSON.stringify({
+            error: {
+              code: "RESTAURANT_SELECTION_OUT_OF_RANGE",
+              message: `Only ${trackedRestaurants.length} restaurants were displayed. Ask the user to select from the displayed list.`
+            }
+          });
+          callbacks?.onToolResult?.({
+            id: tc.id,
+            name: fnName,
+            status: "error",
+            summary: "Selected restaurant index is unavailable; ask user to select again"
+          });
+          conversation.push({ role: "tool", tool_call_id: tc.id, content: outOfRangeMsg });
+          continue;
+        }
+        if (parsedArgs.restaurant_id !== expected.id) {
+          const mismatchMsg = JSON.stringify({
+            error: {
+              code: "RESTAURANT_SELECTION_MISMATCH",
+              message: `User selected #${ordinalSelectionIdx + 1}: ${expected.name} (ID: ${expected.id}), but get_menu was called with '${String(parsedArgs.restaurant_id ?? "")}'. Retry get_menu with restaurant_id='${expected.id}'.`
+            }
+          });
+          callbacks?.onToolResult?.({
+            id: tc.id,
+            name: fnName,
+            status: "error",
+            summary: `Selection mismatch: expected ${expected.id} (${expected.name})`
+          });
+          conversation.push({ role: "tool", tool_call_id: tc.id, content: mismatchMsg });
+          continue;
+        }
+      }
+
       toolCallCount += 1;
       toolsUsed.push(fnName);
 
@@ -260,7 +342,16 @@ export async function runGenieAgent(params: {
       });
 
       if (!result.isError && result.parsed) {
-        if (fnName === "add_to_cart" || fnName === "view_cart") {
+        if (fnName === "search_restaurants") {
+          const list = (result.parsed as { restaurants?: Array<{ id?: string; name?: string }> })
+            .restaurants;
+          if (Array.isArray(list)) {
+            trackedRestaurants = list
+              .filter((r): r is RestaurantRef => typeof r.id === "string" && typeof r.name === "string")
+              .map((r) => ({ id: r.id, name: r.name }));
+            callbacks?.onRestaurantsDisplayed?.(trackedRestaurants);
+          }
+        } else if (fnName === "add_to_cart" || fnName === "view_cart") {
           callbacks?.onCartUpdated?.(result.parsed);
         } else if (fnName === "preview_order") {
           callbacks?.onConfirmationRequired?.(result.parsed);

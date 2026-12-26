@@ -386,6 +386,13 @@ describe("Twiggy Genie Remote MCP Server", () => {
     expect(searchPuneVeg.isError).toBeUndefined();
     expect(searchPuneVeg.content[0]?.text).toContain("Chaat Hub 1");
 
+    const searchVegAsCuisine = await callTool("search_restaurants", {
+      city: "Pune",
+      cuisine: "vegetarian"
+    });
+    expect(searchVegAsCuisine.isError).toBeUndefined();
+    expect(searchVegAsCuisine.content[0]?.text).toContain("Chaat Hub 1");
+
     const searchInvalid = await callTool("search_restaurants", { min_rating: 99 });
     expect(searchInvalid.isError).toBe(true);
     expect(searchInvalid.content[0]?.text).toContain("min_rating");

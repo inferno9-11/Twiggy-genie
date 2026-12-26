@@ -27,7 +27,15 @@ const chatRequestSchema = z.object({
     allergens: z.array(z.string()),
     city: z.string(),
     defaultBudget: z.number().nullable().optional()
-  })
+  }),
+  recentRestaurants: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string()
+      })
+    )
+    .optional()
 });
 
 function formatSse(event: string, data: unknown): string {
@@ -109,6 +117,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           mcp,
           userMessages: parsed.data.messages,
           userProfile: parsed.data.userProfile,
+          recentRestaurants: parsed.data.recentRestaurants,
           signal: abortController.signal,
           onStage: (stage, meta) => {
             console.info(
@@ -125,6 +134,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             onToken: (text) => send("token", { text }),
             onToolStart: (ev) => send("tool_start", ev),
             onToolResult: (ev) => send("tool_result", ev),
+            onRestaurantsDisplayed: (restaurants) =>
+              send("restaurants_displayed", { restaurants }),
             onCartUpdated: (cart) => send("cart_updated", { cart }),
             onConfirmationRequired: (conf) => send("confirmation_required", conf),
             onOrderPlaced: (order) => send("order_placed", { order })

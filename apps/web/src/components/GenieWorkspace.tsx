@@ -18,6 +18,7 @@ interface ConversationSession {
   id: string;
   title: string;
   messages: ChatMessage[];
+  recentRestaurants?: Array<{ id: string; name: string }>;
 }
 
 interface GenieWorkspaceProps {
@@ -148,7 +149,8 @@ export function GenieWorkspace({
             allergens: user.allergens,
             city: user.city,
             defaultBudget: user.defaultBudget
-          }
+          },
+          recentRestaurants: activeSession.recentRestaurants ?? []
         })
       });
 
@@ -213,6 +215,13 @@ export function GenieWorkspace({
                       )
                     }
                   : m
+              )
+            );
+          } else if (eventName === "restaurants_displayed") {
+            const restaurants = (payload.restaurants ?? []) as Array<{ id: string; name: string }>;
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === activeSession.id ? { ...s, recentRestaurants: restaurants } : s
               )
             );
           } else if (eventName === "cart_updated") {

@@ -33,10 +33,29 @@ interface MenuDishDto {
 }
 
 const DIET_INPUT_ENUM = ["veg", "vegetarian", "jain", "eggetarian", "nonveg"] as const;
+const DIETARY_TERMS = new Set<string>(DIET_INPUT_ENUM);
 
 function normalizeDietInput(diet?: (typeof DIET_INPUT_ENUM)[number]) {
   if (!diet) return undefined;
   return diet === "vegetarian" ? "veg" : diet;
+}
+
+function normalizeCuisineAndDiet(
+  cuisine?: string,
+  diet?: (typeof DIET_INPUT_ENUM)[number]
+): { cuisine?: string; diet?: string } {
+  const normalizedDiet = normalizeDietInput(diet);
+  if (!cuisine) {
+    return { diet: normalizedDiet };
+  }
+  const lowerCuisine = cuisine.trim().toLowerCase();
+  if (DIETARY_TERMS.has(lowerCuisine)) {
+    return {
+      cuisine: undefined,
+      diet: normalizedDiet ?? (lowerCuisine === "vegetarian" ? "veg" : lowerCuisine)
+    };
+  }
+  return { cuisine: cuisine.trim(), diet: normalizedDiet };
 }
 
 export function registerDiscoveryTools(server: McpServer, client: CommerceClient): void {
@@ -45,7 +64,14 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
     "Search restaurants by city, cuisine, diet, budget, rating, and open status. Respects the authenticated user's profile constraints.",
     {
       city: z.string().trim().min(1).optional().describe("Indian city name (e.g., Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune)"),
-      cuisine: z.string().trim().min(1).optional().describe("Cuisine filter (e.g., South Indian, North Indian, Chinese, Biryani)"),
+      cuisine: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          "Specific cuisine filter ONLY when explicitly requested (e.g., South Indian, North Indian, Chinese, Biryani). Do NOT pass dietary terms like 'vegetarian', 'veg', or 'jain' here; use the diet parameter instead."
+        ),
       diet: z.enum(DIET_INPUT_ENUM).optional().describe("Dietary preference: veg, jain, eggetarian, or nonveg"),
       max_budget: z.number().positive().optional().describe("Maximum dish price in INR"),
       min_rating: z.number().min(0).max(5).optional().describe("Minimum restaurant rating (0 to 5)"),
@@ -59,10 +85,10 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
       );
       try {
         const params = new URLSearchParams();
+        const normalized = normalizeCuisineAndDiet(args.cuisine, args.diet);
         if (args.city) params.set("city", args.city);
-        if (args.cuisine) params.set("cuisine", args.cuisine);
-        const normalizedDiet = normalizeDietInput(args.diet);
-        if (normalizedDiet) params.set("diet", normalizedDiet);
+        if (normalized.cuisine) params.set("cuisine", normalized.cuisine);
+        if (normalized.diet) params.set("diet", normalized.diet);
         if (args.max_budget !== undefined) params.set("maxPrice", String(args.max_budget));
         if (args.min_rating !== undefined) params.set("minRating", String(args.min_rating));
         if (args.is_open !== undefined) params.set("isOpen", String(args.is_open));
