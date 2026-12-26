@@ -83,6 +83,12 @@ describe("Twiggy Commerce API (Phase 2 integration)", () => {
     });
   }
 
+  it("returns 200 OK on GET /health", async () => {
+    const health = await apiFetch(baseUrl, "/health");
+    expect(health.status).toBe(200);
+    expect(health.body).toEqual({ status: "ok", service: "twiggy-api" });
+  });
+
   it("handles signup, login, profile update, and invalid token rejection", async () => {
     const signup = await apiFetch(baseUrl, "/api/auth/signup", {
       method: "POST",
