@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { runGenieAgent } from "@/lib/genie-agent";
+import { runGenieAgent } from "../../../lib/genie-agent";
 import {
   MissingLlmKeyError,
   OpenAiCompatibleProvider,
   resolveLlmConfig
-} from "@/lib/llm-provider";
-import { RemoteMcpClient } from "@/lib/mcp-client";
+} from "../../../lib/llm-provider";
+import { normalizeMcpServerUrl, RemoteMcpClient } from "../../../lib/mcp-client";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const CHAT_TIMEOUT_MS = 90_000;
 
 const chatRequestSchema = z.object({
   messages: z
@@ -30,6 +35,9 @@ function formatSse(event: string, data: unknown): string {
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
+  const requestId = `chat_${Date.now().toString(36)}`;
+  const startMs = Date.now();
+
   const authHeader = req.headers.get("authorization");
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return NextResponse.json(
@@ -48,9 +56,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  let llm;
+  let llmConfig;
   try {
-    llm = new OpenAiCompatibleProvider(resolveLlmConfig());
+    llmConfig = resolveLlmConfig();
   } catch (error) {
     if (error instanceof MissingLlmKeyError) {
       return NextResponse.json(
@@ -61,8 +69,27 @@ export async function POST(req: NextRequest): Promise<Response> {
     throw error;
   }
 
-  const mcpUrl = process.env.MCP_SERVER_URL ?? "http://localhost:4001/mcp";
-  const mcp = new RemoteMcpClient(mcpUrl, token);
+  const llm = new OpenAiCompatibleProvider({
+    ...llmConfig,
+    timeoutMs: 35_000,
+    maxRetries: 1,
+    maxRetryWaitMs: 8_000
+  });
+
+  const mcpUrl = normalizeMcpServerUrl(process.env.MCP_SERVER_URL ?? "http://localhost:4001/mcp");
+  const mcp = new RemoteMcpClient(mcpUrl, token, undefined, { timeoutMs: 25_000 });
+
+  console.info(
+    JSON.stringify({
+      event: "chat_start",
+      requestId,
+      model: llmConfig.model,
+      mcpEndpoint: mcpUrl,
+      messageCount: parsed.data.messages.length,
+      city: parsed.data.userProfile.city,
+      diet: parsed.data.userProfile.diet
+    })
+  );
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -71,12 +98,29 @@ export async function POST(req: NextRequest): Promise<Response> {
         controller.enqueue(encoder.encode(formatSse(event, data)));
       };
 
+      const abortController = new AbortController();
+      const overallTimer = setTimeout(() => {
+        abortController.abort(new Error(`Chat execution timed out after ${CHAT_TIMEOUT_MS}ms`));
+      }, CHAT_TIMEOUT_MS);
+
       try {
-        await runGenieAgent({
+        const result = await runGenieAgent({
           llm,
           mcp,
           userMessages: parsed.data.messages,
           userProfile: parsed.data.userProfile,
+          signal: abortController.signal,
+          onStage: (stage, meta) => {
+            console.info(
+              JSON.stringify({
+                event: "chat_stage",
+                requestId,
+                stage,
+                elapsedMs: Date.now() - startMs,
+                ...(meta ?? {})
+              })
+            );
+          },
           callbacks: {
             onToken: (text) => send("token", { text }),
             onToolStart: (ev) => send("tool_start", ev),
@@ -86,12 +130,28 @@ export async function POST(req: NextRequest): Promise<Response> {
             onOrderPlaced: (order) => send("order_placed", { order })
           }
         });
+        console.info(
+          JSON.stringify({
+            event: "chat_done",
+            requestId,
+            elapsedMs: Date.now() - startMs,
+            toolCallCount: result.toolCallCount
+          })
+        );
         send("done", {});
       } catch (error) {
-        send("error", {
-          message: error instanceof Error ? error.message : "Genie assistant error"
-        });
+        const message = error instanceof Error ? error.message : "Genie assistant error";
+        console.error(
+          JSON.stringify({
+            event: "chat_error",
+            requestId,
+            elapsedMs: Date.now() - startMs,
+            message
+          })
+        );
+        send("error", { message });
       } finally {
+        clearTimeout(overallTimer);
         controller.close();
       }
     }

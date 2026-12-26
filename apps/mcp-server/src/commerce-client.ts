@@ -1,6 +1,6 @@
 export type FetchLike = (
   input: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string }
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }
 ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 export class CommerceApiError extends Error {
@@ -35,22 +35,37 @@ export class CommerceClient {
       "Content-Type": "application/json"
     };
 
-    const res = await this.fetchFn(`${this.baseUrl}${path}`, {
-      method: options.method ?? "GET",
-      headers,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {})
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`Commerce API request ${path} timed out after 20000ms`));
+    }, 20_000);
 
-    const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) {
-      const errObj = (data.error ?? {}) as { code?: string; message?: string };
-      throw new CommerceApiError(
-        res.status,
-        errObj.code ?? "COMMERCE_API_ERROR",
-        errObj.message ?? `Commerce API request failed with status ${res.status}`
-      );
+    try {
+      const res = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method: options.method ?? "GET",
+        headers,
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        signal: controller.signal
+      });
+
+      const data = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) {
+        const errObj = (data.error ?? {}) as { code?: string; message?: string };
+        throw new CommerceApiError(
+          res.status,
+          errObj.code ?? "COMMERCE_API_ERROR",
+          errObj.message ?? `Commerce API request failed with status ${res.status}`
+        );
+      }
+
+      return data as T;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new CommerceApiError(504, "COMMERCE_TIMEOUT", `Commerce API request ${path} timed out`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-
-    return data as T;
   }
 }

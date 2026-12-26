@@ -110,11 +110,15 @@ export async function runGenieAgent(params: {
   userProfile: GenieUserContext;
   callbacks?: GenieAgentCallbacks;
   maxIterations?: number;
+  signal?: AbortSignal;
+  onStage?: (stage: string, meta?: Record<string, unknown>) => void;
 }): Promise<GenieRunResult> {
-  const { llm, mcp, userMessages, userProfile, callbacks, maxIterations = 8 } = params;
+  const { llm, mcp, userMessages, userProfile, callbacks, maxIterations = 8, signal, onStage } = params;
 
-  await mcp.initialize();
-  const mcpTools = await mcp.listTools();
+  onStage?.("mcp_initialize_start");
+  await mcp.initialize(signal);
+  const mcpTools = await mcp.listTools(signal);
+  onStage?.("mcp_initialize_done", { toolCount: mcpTools.length });
   const llmTools = toLlmTools(mcpTools);
 
   const conversation: LlmMessage[] = [
@@ -131,12 +135,18 @@ export async function runGenieAgent(params: {
   let finalReply = "";
 
   for (let step = 0; step < maxIterations; step += 1) {
+    onStage?.("llm_step_start", { step: step + 1 });
     const completion = await llm.complete({
       messages: conversation,
       tools: llmTools,
+      signal,
       onToken: (delta) => {
         callbacks?.onToken?.(delta);
       }
+    });
+    onStage?.("llm_step_done", {
+      step: step + 1,
+      toolCallCount: completion.toolCalls.length
     });
 
     retryCount += completion.retryCount ?? 0;
@@ -207,7 +217,9 @@ export async function runGenieAgent(params: {
       toolCallCount += 1;
       toolsUsed.push(fnName);
 
-      const result = await mcp.callTool(fnName, parsedArgs);
+      onStage?.("mcp_tool_call_start", { tool: fnName });
+      const result = await mcp.callTool(fnName, parsedArgs, signal);
+      onStage?.("mcp_tool_call_done", { tool: fnName, isError: result.isError });
       const summary = summarizeToolResult(fnName, result.parsed, result.isError);
 
       callbacks?.onToolResult?.({

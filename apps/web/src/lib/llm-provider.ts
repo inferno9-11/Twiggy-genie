@@ -40,6 +40,7 @@ export interface LlmProvider {
     messages: LlmMessage[];
     tools: LlmToolDefinition[];
     onToken?: (delta: string) => void;
+    signal?: AbortSignal;
   }): Promise<LlmCompletionResult>;
 }
 
@@ -78,44 +79,92 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   public readonly modelName: string;
   private readonly apiKey: string;
   private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly maxRetryWaitMs: number;
 
-  constructor(config: { apiKey: string; baseUrl: string; model: string }) {
+  constructor(config: {
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+    timeoutMs?: number;
+    maxRetries?: number;
+    maxRetryWaitMs?: number;
+  }) {
     this.apiKey = config.apiKey;
     this.baseUrl = config.baseUrl;
     this.modelName = config.model;
+    this.timeoutMs = config.timeoutMs ?? 45_000;
+    this.maxRetries = config.maxRetries ?? 4;
+    this.maxRetryWaitMs = config.maxRetryWaitMs ?? 60_000;
   }
 
   async complete({
     messages,
     tools,
-    onToken
+    onToken,
+    signal: outerSignal
   }: {
     messages: LlmMessage[];
     tools: LlmToolDefinition[];
     onToken?: (delta: string) => void;
+    signal?: AbortSignal;
   }): Promise<LlmCompletionResult> {
     let res: Response | null = null;
     let retryCount = 0;
-    const maxRetries = 4;
-    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-      res = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`
-        },
-        body: JSON.stringify({
-          model: this.modelName,
-          messages,
-          tools,
-          tool_choice: "auto",
-          temperature: 0.2,
-          stream: true,
-          stream_options: { include_usage: true }
-        })
-      });
 
-      if (res.status !== 429 || attempt === maxRetries) {
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort(new Error(`LLM request timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+
+      const onOuterAbort = () => {
+        controller.abort(outerSignal?.reason ?? new Error("LLM request aborted"));
+      };
+      if (outerSignal) {
+        if (outerSignal.aborted) {
+          onOuterAbort();
+        } else {
+          outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+        }
+      }
+
+      try {
+        res = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`
+          },
+          body: JSON.stringify({
+            model: this.modelName,
+            messages,
+            tools,
+            tool_choice: "auto",
+            temperature: 0.2,
+            stream: true,
+            stream_options: { include_usage: true }
+          }),
+          signal: controller.signal
+        });
+      } catch (error) {
+        clearTimeout(timer);
+        if (outerSignal) {
+          outerSignal.removeEventListener("abort", onOuterAbort);
+        }
+        if (error instanceof Error && error.name === "AbortError") {
+          throw new Error(`LLM request timed out after ${this.timeoutMs}ms`);
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (outerSignal) {
+          outerSignal.removeEventListener("abort", onOuterAbort);
+        }
+      }
+
+      if (res.status !== 429 || attempt === this.maxRetries) {
         break;
       }
 
@@ -130,9 +179,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
           ? headerSeconds
           : 0;
 
-      const expBackoffMs = Math.min(60000, 5000 * Math.pow(2, attempt));
-      const jitterMs = Math.floor(Math.random() * 2000);
-      const waitMs = Math.max(parsedDelaySec * 1000 + 1000, expBackoffMs) + jitterMs;
+      const expBackoffMs = Math.min(this.maxRetryWaitMs, 5000 * Math.pow(2, attempt));
+      const jitterMs = Math.floor(Math.random() * 1500);
+      const waitMs = Math.min(
+        this.maxRetryWaitMs,
+        Math.max(parsedDelaySec * 1000 + 1000, expBackoffMs) + jitterMs
+      );
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
 
